@@ -12,7 +12,10 @@
 
 
 - To-Do
-Fix online indicator (Does not show if other user was already online when page loads)
+Add /togglenotif command to choose whether notfications play or not.
+/img on phones also SHOWS videos as an option to send, not just images.
+Make an actual about page.
+
 Better UI :/
 
 
