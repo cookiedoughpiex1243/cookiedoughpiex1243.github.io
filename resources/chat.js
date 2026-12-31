@@ -100,6 +100,8 @@ socket.on("myLastRead", (id) => {
     if (lastReadResolve) { lastReadResolve(); lastReadResolve = null; }
 });
 const notif = new Audio('resources/notification.mp3');
+const notificationPreferenceKey = `chatNotificationsEnabled:${user}`;
+let notificationsEnabled = localStorage.getItem(notificationPreferenceKey) === 'true';
 const defaultTitle = document.title;
 let newMsgs = 0;
 
@@ -112,8 +114,10 @@ socket.on('receive_message', (msg) => {
         updateNewMsgBadge();
     }
     if(!hasFocus) {
-	    if(site != "echat")
-        notif.play().catch(e => console.warn("Audio play blocked:", e));
+        if (notificationsEnabled) {
+            notif.currentTime = 0;
+            notif.play().catch(e => console.warn("Audio play blocked:", e));
+        }
         document.title = `(${++newMsgs}) ${defaultTitle}`;
     }
 });
@@ -217,6 +221,20 @@ async function sendMessage() {
             if (typeof disablePushNotifications === 'function') {
                 await disablePushNotifications();
             }
+            return;
+        case '/notif on':
+            stopTyping();
+            notificationsEnabled = true;
+            localStorage.setItem(notificationPreferenceKey, 'true');
+            messageInput.value = '';
+            sendSystemMessage('Sound notifications enabled.');
+            return;
+        case '/notif off':
+            stopTyping();
+            notificationsEnabled = false;
+            localStorage.setItem(notificationPreferenceKey, 'false');
+            messageInput.value = '';
+            sendSystemMessage('Sound notifications disabled.');
             return;
         case '/help':
 const msg = `Hello :D, here's some information:\n
