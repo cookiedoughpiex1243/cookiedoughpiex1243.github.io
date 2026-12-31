@@ -17,7 +17,6 @@
 - Make an actual about page.
 - Tighter security
 - Shift timestamps to server-side
-- Add push notifications on mobile. (Format: "{n} updates available") 
 
 Better UI :/
 
