@@ -202,6 +202,22 @@ async function sendMessage() {
                 user == 'josh' ? window.location.href='loggedin': history.back();
                 return;
                 break;
+        case '/push on':
+            stopTyping();
+            messageInput.value = '';
+            if (typeof enablePushNotifications === 'function') {
+                await enablePushNotifications();
+            } else {
+                sendSystemMessage('Push notifications are unavailable on this page.');
+            }
+            return;
+        case '/push off':
+            stopTyping();
+            messageInput.value = '';
+            if (typeof disablePushNotifications === 'function') {
+                await disablePushNotifications();
+            }
+            return;
         case '/help':
 const msg = `Hello :D, here's some information:\n
 /logout to logout (or just redirect to login page)\n
