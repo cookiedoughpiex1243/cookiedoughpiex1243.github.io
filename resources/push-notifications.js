@@ -9,29 +9,43 @@ function urlBase64ToUint8Array(base64String) {
 
 async function getPushRegistration() {
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-        throw new Error('This browser does not support push notifications.');
+        throw new Error('This browser does not support web push notifications.');
+    }
+    if (!window.isSecureContext) {
+        throw new Error('Web push requires HTTPS or localhost.');
     }
     // The service worker is deliberately served by the site, so it can receive pushes while the site is closed.
-    return navigator.serviceWorker.register('/push-service-worker.js');
+    const registration = await navigator.serviceWorker.register('/push-service-worker.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    return registration;
 }
 
 async function enablePushNotifications() {
+    let setupStep = 'starting';
     try {
+        setupStep = 'registering service worker';
         const registration = await getPushRegistration();
+        setupStep = 'requesting notification permission';
         const permission = await Notification.requestPermission();
         if (permission !== 'granted') {
             throw new Error('Notification permission was not granted.');
         }
 
+        setupStep = 'fetching the VAPID public key';
         const keyResponse = await fetch(`${PUSH_API_URL}/api/push/vapid-public-key`);
         if (!keyResponse.ok) throw new Error('Push notifications are not configured on the server.');
         const { publicKey } = await keyResponse.json();
+        setupStep = 'creating the browser push subscription';
         let subscription = await registration.pushManager.getSubscription();
-        subscription ||= await registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(publicKey),
-        });
+        if (!subscription) {
+            const applicationServerKey = urlBase64ToUint8Array(publicKey);
+            subscription = await registration.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey,
+            });
+        }
 
+        setupStep = 'saving the push subscription';
         const user = sessionStorage.getItem('user');
         const response = await fetch(`${PUSH_API_URL}/api/push/subscribe`, {
             method: 'POST',
@@ -41,8 +55,11 @@ async function enablePushNotifications() {
         if (!response.ok) throw new Error('The push subscription could not be saved.');
         sendSystemMessage('Push notifications enabled.');
     } catch (error) {
-        console.error('Push notification setup failed:', error);
-        sendSystemMessage(`Push notifications could not be enabled: ${error.message}`);
+        console.error(`Push notification setup failed while ${setupStep}:`, error);
+        const browserHint = /Brave/i.test(navigator.userAgent)
+            ? ' Brave may block push services when Shields or Google services are disabled.'
+            : '';
+        sendSystemMessage(`Push notifications could not be enabled while ${setupStep}: ${error.message}.${browserHint}`);
     }
 }
 
