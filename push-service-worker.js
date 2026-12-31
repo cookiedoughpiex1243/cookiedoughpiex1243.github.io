@@ -3,6 +3,7 @@ self.addEventListener('push', event => {
     try { data = event.data ? event.data.json() : {}; } catch (_) {}
     const title = data.title || 'Updates';
     const body = data.body || 'Updates available.';
+    if (data.body && /^(0|0\.0+) updates available\.$/.test(data.body)) return;
     event.waitUntil(self.registration.showNotification(title, {
         body,
         icon: '/resources/favicon.ico',
