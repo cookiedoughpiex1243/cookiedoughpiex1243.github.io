@@ -136,6 +136,48 @@
   padding: 10px;
  }
  
+ .chatsite .media-upload-btn,
+ .chatsite #sendbtn {
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   flex: 0 0 auto;
+   width: 42px;
+   height: 42px;
+   padding: 0;
+   margin: 0 5px;
+   border: 1px solid #00ffff;
+   border-radius: 8px;
+   background: transparent;
+   color: #00ffff;
+   cursor: pointer;
+   transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+ }
+
+ .chatsite .media-upload-btn:hover,
+ .chatsite #sendbtn:hover {
+   background: #00ffff;
+   color: #0b0c10;
+   transform: translateY(-1px);
+ }
+
+ .chatsite .media-upload-btn:focus-visible,
+ .chatsite #sendbtn:focus-visible {
+   outline: 2px solid #ffffff;
+   outline-offset: 2px;
+ }
+
+ .chatsite .media-upload-btn svg,
+ .chatsite #sendbtn svg {
+   width: 21px;
+   height: 21px;
+   fill: none;
+   stroke: currentColor;
+   stroke-linecap: round;
+   stroke-linejoin: round;
+   stroke-width: 2;
+ }
+
  .cwrapper {
     display: flex;
     flex: 1;
@@ -508,6 +550,14 @@ margin-bottom: 0px;
     height: 3em; 
     padding: 0.5em;
     margin-bottom: 1em;
+  }
+
+  .chatsite #sendbtn,
+  .chatsite .media-upload-btn {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    margin: 0 5px;
   }
 
   /* 4. Ensure the back button stays clickable above overlays */

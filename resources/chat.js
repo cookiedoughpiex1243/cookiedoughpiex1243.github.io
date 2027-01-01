@@ -239,7 +239,7 @@ async function sendMessage() {
         case '/help':
 const msg = `Hello :D, here's some information:\n
 /logout to logout (or just redirect to login page)\n
-/img to upload an image\n
+/img to upload an image or video\n
 /help for this message :D`
             sendSystemMessage(msg);
             stopTyping();
@@ -1005,9 +1005,33 @@ async function handleImageFile(file) {
 
 const imageFileInput = document.createElement('input');
 imageFileInput.type = 'file';
-imageFileInput.accept = 'image/*,video/*';
+// Include common video extensions as well as MIME wildcards. Some mobile and
+// desktop file pickers only use the extensions when filtering the chooser.
+imageFileInput.accept = 'image/*,video/*,.mp4,.mov,.webm,.m4v,.avi,.mkv';
 imageFileInput.style.display = 'none';
 document.body.appendChild(imageFileInput);
+
+// Add the media action to every chat page from the shared script.
+const mediaUploadButton = document.createElement('button');
+mediaUploadButton.type = 'button';
+mediaUploadButton.id = 'media-upload-btn';
+mediaUploadButton.className = 'media-upload-btn';
+mediaUploadButton.setAttribute('aria-label', 'Upload an image or video');
+mediaUploadButton.title = 'Upload an image or video';
+mediaUploadButton.innerHTML = `
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 1 1-2.82-2.83l8.49-8.48"/>
+    </svg>`;
+messageInput.parentElement.insertBefore(mediaUploadButton, messageInput);
+mediaUploadButton.addEventListener('click', triggerImageUpload);
+
+sendbtn.innerHTML = `
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m22 2-7 20-4-9-9-4Z"/>
+        <path d="M22 2 11 13"/>
+    </svg>`;
+sendbtn.setAttribute('aria-label', 'Send message');
+sendbtn.title = 'Send message';
 
 function triggerImageUpload() {
     imageFileInput.value = '';
