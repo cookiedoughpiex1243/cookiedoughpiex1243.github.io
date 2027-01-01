@@ -1,38 +1,56 @@
-const lock = sessionStorage.getItem("locked");
-const loggedIn = sessionStorage.getItem("loggedIn") ? sessionStorage.getItem('loggedIn') : "unauthorized" || localStorage.getItem("loggedIn");
 const currentSite = sessionStorage.getItem("site");
-if ((loggedIn === lock || (currentSite === "echat" && lock != "josh" && lock != "false")) && loggedIn != "unauthorized" && loggedIn != "undefined") {
-  document.body.style = "display: flex"; (console.log("Logged in! (" + loggedIn + ")"));
-}
-else {
-  console.log("User not logged in or session expired. Redirecting to login page.");
-  console.log(lock);
-  console.log(loggedIn);
-  document.body.style.visibilty = 'hidden';
-  document.body.replaceChildren();
-  window.location.replace("login");
-}
-                       
-function logoutbtn () {
-  const lobtn = `
-  <button class="back-button" id="logout" style="bottom:20px; left:20px; cursor: pointer;position:fixed; background-color:black; color:orangered;">Logout</button>
-  `
-  document.body.insertAdjacentHTML('beforeend', lobtn);
-}
-
-// Hide logout button on all chat sites
 const chatSites = ["jchat", "echat", "pchat", "schat"];
+const CLOUD_URL = "https://josh-backend-om8q.onrender.com";
 
-if (!chatSites.includes(currentSite)) {
-    logoutbtn();
+function authHeaders() {
+  const token = sessionStorage.getItem('tabToken');
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-const lob = document.getElementById("logout");
-document.addEventListener('click', function(e) {
-  if (e.target == lob) {
-    localStorage.removeItem('loggedIn');
+if (!sessionStorage.getItem('tabToken') && localStorage.getItem('rememberedLogin') !== 'true') {
+  window.location.replace('login');
+  throw new Error('No active tab session');
+}
+
+async function checkSession() {
+  try {
+    const response = await fetch(`${CLOUD_URL}/auth/session`, { credentials: 'include', headers: authHeaders() });
+    if (!response.ok) throw new Error('Unauthorized');
+    const { user } = await response.json();
+    sessionStorage.setItem('loggedIn', user);
+    sessionStorage.setItem('authUser', user);
+    sessionStorage.setItem('user', user);
+    sessionStorage.setItem('loginTab', 'active');
+    if (['jchat', 'schat', 'text', 'loggedin'].includes(currentSite) && user !== 'josh') {
+      window.location.replace(user === 'emma' ? 'echat' : 'login');
+      return;
+    }
+    document.body.style.display = "flex";
+
+    if (!chatSites.includes(currentSite)) logoutbtn();
+  } catch (error) {
     sessionStorage.removeItem('loggedIn');
-    sessionStorage.setItem('site', 'login');
-    sessionStorage.setItem("locked", "false");
+    document.body.replaceChildren();
     window.location.replace("login");
-  }})
+  }
+}
+
+function logoutbtn() {
+  const button = document.createElement('button');
+  button.className = 'back-button';
+  button.id = 'logout';
+  button.textContent = 'Logout';
+  button.style.cssText = 'bottom:20px; left:20px; cursor:pointer; position:fixed; background-color:black; color:orangered;';
+  document.body.appendChild(button);
+}
+
+document.addEventListener('click', async (event) => {
+  if (event.target.id !== 'logout') return;
+  await fetch(`${CLOUD_URL}/auth/logout`, { method: 'POST', credentials: 'include', headers: authHeaders() });
+  localStorage.removeItem('loggedIn');
+  localStorage.removeItem('rememberedLogin');
+  sessionStorage.clear();
+  window.location.replace('login');
+});
+
+checkSession();

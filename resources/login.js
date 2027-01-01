@@ -1,89 +1,75 @@
-async function getPublicIP() {
-    try {
-        const response = await fetch('https://api.ipify.org?format=json');
-        const data = await response.json();
-        console.log('Public IP:', data.ip);
-        return data.ip;
-    } catch (error) {
-        console.error('Error fetching IP:', error);
-    }
-}
-if (!sessionStorage.getItem("site")) {
+const CLOUD_URL = "https://josh-backend-om8q.onrender.com";
 
-    sessionStorage.setItem("site", "login");
-}
+if (!sessionStorage.getItem("site")) sessionStorage.setItem("site", "login");
 const message = document.getElementById('message');
 
-async function hashPassword(password) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(password);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-document.getElementById('loginbtn').addEventListener('click', async function () {
+async function submitLogin() {
+  const username = document.getElementById('username');
+  const password = document.getElementById('password');
   const remember = document.getElementById('rememberMe');
-  const user = document.getElementById('username');
-  const uservalue = user.value.toLowerCase();
-  const pass = document.getElementById('password');
-  const correctHash =  "61f40cae069b5dd76e75f78c68941defc0645af7039228c434f2fb10add6bb32";
-  const inputHash = await hashPassword(pass.value);
-  if ((uservalue === "josh" || uservalue === window.user2Name.toLowerCase()) && inputHash === correctHash) {
-    message.style.color= "#39ff14";
-    message.innerText = uservalue === "josh" ? " Access Granted, redirecting.." : `Hey ${uservalue.charAt(0).toUpperCase() + uservalue.slice(1)} :D`;
-    sessionStorage.setItem('user', uservalue);
-    if (remember.checked) {
-       localStorage.setItem('loggedIn', uservalue ==='josh' ? "josh" : window.user2Name.toLowerCase());
-    } else {
-       sessionStorage.setItem('loggedIn', uservalue ==='josh' ? "josh" : window.user2Name.toLowerCase());
-    }
-    if (uservalue === "josh") {
-    if (sessionStorage.getItem("site") === "login" || sessionStorage.getItem("locked") === "false") {
-    setTimeout (() => {
-      window.location.href = "loggedin";
-      document.addEventListener("pagehide", () => {
-      message.innerText = "";
-    })}, 500);
-    }
-    
-    else {
-    setTimeout (() => {
-    window.location.href = sessionStorage.getItem("site");
-    document.addEventListener("pagehide", () => {
-      message.innerText = "";
-    })}, 250);
-    } 
-  }
-  else {
-    sessionStorage.setItem("locked", window.user2LowerName);
-    setTimeout (() => {
-    window.location.href = "echat";}, 250);
-    document.addEventListener("pagehide", () => {
-      message.innerText = "";
-    })
-  }
-}
-  else {
-    localStorage.setItem("loggedIn", "false");
-    sessionStorage.setItem("loggedIn", "false");
-    message.style.color = "red";
-    message.innerText = " Nope, wrong login :("
-    pass.value = "";
-}
-  });
+  const button = document.getElementById('loginbtn');
+  const uservalue = username.value.trim().toLowerCase();
 
-    document.addEventListener('keypress', function (e) {
-  if (e.key == 'Enter') {
-    const pass = document.getElementById('password');
-    if (pass.value !== "") {
-    document.getElementById('loginbtn').click();
-    }
-    else if (pass.value === "" && document.activeElement === pass) message.innerText = " Please enter a password", message.style.color = "red";
-    else {
-      pass.focus();
-    }
-    }
+  if (!uservalue || !password.value) {
+    message.style.color = 'red';
+    message.innerText = ' Please enter a username and password';
+    return;
+  }
+
+  button.disabled = true;
+  try {
+    const response = await fetch(`${CLOUD_URL}/auth/login`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uservalue, password: password.value, remember: remember.checked })
     });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Login failed');
 
-    
+    sessionStorage.setItem('user', data.user);
+    sessionStorage.setItem('authUser', data.user);
+    sessionStorage.setItem('loggedIn', data.user);
+    sessionStorage.setItem('loginTab', 'active');
+    if (remember.checked) {
+      localStorage.setItem('rememberedLogin', 'true');
+      sessionStorage.removeItem('tabToken');
+    } else {
+      localStorage.removeItem('rememberedLogin');
+      sessionStorage.setItem('tabToken', data.tabToken);
+    }
+    message.style.color = '#39ff14';
+    message.innerText = ' Access Granted, redirecting..';
+
+    const site = sessionStorage.getItem('site');
+    const joshOnlySites = ['jchat', 'schat', 'text', 'loggedin'];
+    const allowed = site && site !== 'login' && sessionStorage.getItem('locked') !== 'false'
+      && (!joshOnlySites.includes(site) || data.user === 'josh');
+    window.location.replace(allowed ? site : data.user === 'josh' ? 'loggedin' : 'echat');
+  } catch (error) {
+    sessionStorage.removeItem('loggedIn');
+    sessionStorage.removeItem('authUser');
+    password.value = '';
+    message.style.color = 'red';
+    message.innerText = error.message === 'Too many failed attempts. Try again later.'
+      ? error.message
+      : ' Nope, wrong login :(';
+    button.disabled = false;
+  }
+}
+
+document.getElementById('loginbtn').addEventListener('click', submitLogin);
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter') return;
+
+  const username = document.getElementById('username');
+  const password = document.getElementById('password');
+
+  if (document.activeElement === username) {
+    event.preventDefault();
+    password.focus();
+  } else if (document.activeElement === password) {
+    event.preventDefault();
+    submitLogin();
+  }
+});

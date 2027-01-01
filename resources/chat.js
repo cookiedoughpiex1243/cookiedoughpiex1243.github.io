@@ -1,6 +1,22 @@
 //Variables :D
 const CLOUD_URL = "https://josh-backend-om8q.onrender.com";
-const socket = io(CLOUD_URL);
+function authHeaders() {
+  const token = sessionStorage.getItem('tabToken');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+const guardSite = sessionStorage.getItem("site") || "unknown";
+if ((guardSite === "echat" || guardSite === "jchat" || guardSite === "schat")
+    && !sessionStorage.getItem('tabToken')
+    && localStorage.getItem('rememberedLogin') !== 'true') {
+  window.location.replace("login");
+  throw new Error('No active tab session');
+}
+if ((guardSite === "jchat" || guardSite === "schat")
+    && sessionStorage.getItem('authUser') && sessionStorage.getItem('authUser') !== 'josh') {
+  window.location.replace(sessionStorage.getItem('authUser') === 'emma' ? 'echat' : 'login');
+  throw new Error('User not allowed on this site');
+}
+const socket = io(CLOUD_URL, { withCredentials: true, auth: { tabToken: sessionStorage.getItem('tabToken') || undefined } });
 
 let clicked = false;
 let lastSentDate;
@@ -88,9 +104,9 @@ console.log("Touchscreen: "+isMobile);
 
 //Join socket room on connecting, then immediately announce our own focus state
 socket.on('connect', () => {
-    socket.emit('join_room', { room: chatType, user: user });
+    socket.emit('join_room', { room: chatType });
     if (chatType === 'private') {
-        socket.emit("focused", {room: chatType, user: user, lastID: null});
+        socket.emit("focused", {room: chatType, lastID: null});
     }
 });
 
@@ -195,7 +211,9 @@ async function sendMessage() {
     switch(message) {
         case '/logout':
             stopTyping();
-            sessionStorage.removeItem('loggedIn');
+            await fetch(`${CLOUD_URL}/auth/logout`, { method: 'POST', credentials: 'include', headers: authHeaders() }).catch(() => {});
+            localStorage.removeItem('rememberedLogin');
+            sessionStorage.clear();
             sessionStorage.setItem('site', 'login');
             window.location.replace("login");
             messageInput.value = ''; 
@@ -515,7 +533,7 @@ async function fetchMoreMessages() {
     
     const endpoint = chatType === "private" ? "loadechat" : "loadcdata1";
     try {
-        const res = await fetch(`${CLOUD_URL}/${endpoint}?before=${oldestMessageID}&limit=${LOAD_LIMIT}`);
+        const res = await fetch(`${CLOUD_URL}/${endpoint}?before=${oldestMessageID}&limit=${LOAD_LIMIT}`, { credentials: 'include', headers: authHeaders() });
         const messages = await res.json();
         
         if (messages.length === 0) {
@@ -567,7 +585,7 @@ async function loadNewerMessages() {
     isFetchingMore = true;
     const endpoint = chatType === "private" ? "loadechat" : "loadcdata1";
     try {
-        const res = await fetch(`${CLOUD_URL}/${endpoint}?after=${newestLoadedID}&limit=${LOAD_LIMIT}`);
+        const res = await fetch(`${CLOUD_URL}/${endpoint}?after=${newestLoadedID}&limit=${LOAD_LIMIT}`, { credentials: 'include', headers: authHeaders() });
         const messages = await res.json();
         
         // Remove bottom sentinel before appending
@@ -650,7 +668,7 @@ async function loadHistory() {
     pendingLiveMsgCount = 0;
     try {
         const [res] = await Promise.all([
-            fetch(`${CLOUD_URL}/${endpoint}`),
+            fetch(`${CLOUD_URL}/${endpoint}`, { credentials: 'include', headers: authHeaders() }),
             lastReadPromise,
         ]);
         const newestMessages = await res.json();
@@ -668,8 +686,8 @@ async function loadHistory() {
         if (chatType === 'private' && myLastReadID && !lastReadInBatch && batchFull && oldestInBatch && Number(myLastReadID) >= oldestInBatch) {
             // Fetch context (10 msgs ending at lastRead) + unread (LOAD_LIMIT msgs after lastRead) in parallel
             const [contextRes, unreadRes] = await Promise.all([
-                fetch(`${CLOUD_URL}/${endpoint}?before=${Number(myLastReadID) + 1}&limit=10`),
-                fetch(`${CLOUD_URL}/${endpoint}?after=${myLastReadID}&limit=${LOAD_LIMIT}`)
+                fetch(`${CLOUD_URL}/${endpoint}?before=${Number(myLastReadID) + 1}&limit=10`, { credentials: 'include', headers: authHeaders() }),
+                fetch(`${CLOUD_URL}/${endpoint}?after=${myLastReadID}&limit=${LOAD_LIMIT}`, { credentials: 'include', headers: authHeaders() })
             ]);
             const contextMsgs = await contextRes.json();
             const unreadMsgs = await unreadRes.json();
@@ -796,7 +814,7 @@ document.addEventListener('visibilitychange', () => {
         console.log("unfocused");
         // Update last-read to the newest visible message before hiding
         updateLastRead();
-        socket.emit("unfocused", {room: chatType, user: user});
+        socket.emit("unfocused", {room: chatType});
     } else {
         console.log("focused");
         updateLastRead();
@@ -814,7 +832,7 @@ function updateLastRead() {
     const lastBox = allBoxes[allBoxes.length - 1];
     const lastID = lastBox ? Number(lastBox.getAttribute('msg-id')) : null;
     if (!lastID) return;
-    socket.emit("focused", {room: chatType, user: user, lastID: lastID});
+    socket.emit("focused", {room: chatType, lastID: lastID});
 }
 
 // Also update last-read when the user scrolls to the very bottom (they're reading latest)
@@ -977,6 +995,8 @@ async function handleImageFile(file) {
 
         const res = await fetch(`${CLOUD_URL}/api/upload`, {
             method: 'POST',
+            credentials: 'include',
+            headers: authHeaders(),
             body: formData
         });
 

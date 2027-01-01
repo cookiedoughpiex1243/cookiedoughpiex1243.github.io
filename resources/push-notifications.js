@@ -1,4 +1,8 @@
 const PUSH_API_URL = 'https://josh-backend-om8q.onrender.com';
+function authHeaders() {
+  const token = sessionStorage.getItem('tabToken');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 function urlBase64ToUint8Array(base64String) {
     const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -49,8 +53,9 @@ async function enablePushNotifications() {
         const user = sessionStorage.getItem('user');
         const response = await fetch(`${PUSH_API_URL}/api/push/subscribe`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ user, subscription: subscription.toJSON() }),
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({ subscription: subscription.toJSON() }),
         });
         if (!response.ok) throw new Error('The push subscription could not be saved.');
         sendSystemMessage('Push notifications enabled.');
@@ -69,7 +74,7 @@ async function disablePushNotifications() {
         const subscription = await registration.pushManager.getSubscription();
         if (subscription) await subscription.unsubscribe();
         const user = sessionStorage.getItem('user');
-        await fetch(`${PUSH_API_URL}/api/push/subscribe/${encodeURIComponent(user)}`, { method: 'DELETE' });
+        await fetch(`${PUSH_API_URL}/api/push/subscribe/${encodeURIComponent(user)}`, { method: 'DELETE', credentials: 'include', headers: authHeaders() });
         sendSystemMessage('Push notifications disabled.');
     } catch (error) {
         console.error('Push notification disable failed:', error);
