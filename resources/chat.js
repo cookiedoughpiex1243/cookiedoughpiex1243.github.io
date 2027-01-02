@@ -374,6 +374,7 @@ function renderSearchResults() {
 }
 
 async function openChatSearch(initialQuery = '') {
+    if (typeof chatMenu !== 'undefined' && !chatMenu.hidden) closeChatMenu();
     if (searchOverlay) {
         if (initialQuery) searchInput.value = initialQuery;
         renderSearchResults();
@@ -432,9 +433,11 @@ async function openChatSearch(initialQuery = '') {
 document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault();
+        closeChatMenu();
         openChatSearch();
-    } else if (event.key === 'Escape' && searchOverlay) {
-        closeChatSearch();
+    } else if (event.key === 'Escape') {
+        if (searchOverlay) closeChatSearch();
+        if (typeof chatMenu !== 'undefined' && !chatMenu.hidden) closeChatMenu();
     }
 });
 
@@ -1429,19 +1432,82 @@ imageFileInput.accept = 'image/*,video/*,.mp4,.mov,.webm,.m4v,.avi,.mkv';
 imageFileInput.style.display = 'none';
 document.body.appendChild(imageFileInput);
 
-// Add the media action to every chat page from the shared script.
+// Fold-out menu on the left of the input box with upload + search actions.
+const chatMenuButton = document.createElement('button');
+chatMenuButton.type = 'button';
+chatMenuButton.id = 'chat-menu-btn';
+chatMenuButton.className = 'chat-menu-btn';
+chatMenuButton.setAttribute('aria-label', 'Open actions menu');
+chatMenuButton.setAttribute('aria-expanded', 'false');
+chatMenuButton.setAttribute('aria-controls', 'chat-menu');
+chatMenuButton.title = 'Menu';
+chatMenuButton.innerHTML = `
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <line x1="4" y1="7" x2="20" y2="7"/>
+        <line x1="4" y1="12" x2="20" y2="12"/>
+        <line x1="4" y1="17" x2="20" y2="17"/>
+    </svg>`;
+
+const chatMenu = document.createElement('div');
+chatMenu.id = 'chat-menu';
+chatMenu.className = 'chat-menu';
+chatMenu.setAttribute('role', 'menu');
+chatMenu.hidden = true;
+
+function closeChatMenu() {
+    chatMenu.hidden = true;
+    chatMenuButton.setAttribute('aria-expanded', 'false');
+}
+
+chatMenuButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const willOpen = chatMenu.hidden;
+    chatMenu.hidden = !willOpen;
+    chatMenuButton.setAttribute('aria-expanded', String(willOpen));
+});
+
 const mediaUploadButton = document.createElement('button');
 mediaUploadButton.type = 'button';
 mediaUploadButton.id = 'media-upload-btn';
 mediaUploadButton.className = 'media-upload-btn';
+mediaUploadButton.setAttribute('role', 'menuitem');
 mediaUploadButton.setAttribute('aria-label', 'Upload an image or video');
 mediaUploadButton.title = 'Upload an image or video';
 mediaUploadButton.innerHTML = `
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 1 1-2.82-2.83l8.49-8.48"/>
     </svg>`;
-messageInput.parentElement.insertBefore(mediaUploadButton, messageInput);
-mediaUploadButton.addEventListener('click', triggerImageUpload);
+mediaUploadButton.addEventListener('click', () => {
+    closeChatMenu();
+    triggerImageUpload();
+});
+
+const chatSearchButton = document.createElement('button');
+chatSearchButton.type = 'button';
+chatSearchButton.id = 'chat-search-btn';
+chatSearchButton.className = 'chat-search-btn';
+chatSearchButton.setAttribute('role', 'menuitem');
+chatSearchButton.setAttribute('aria-label', 'Search messages');
+chatSearchButton.title = 'Search messages';
+chatSearchButton.innerHTML = `
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="11" cy="11" r="7"/>
+        <path d="m20 20-3.5-3.5"/>
+    </svg>`;
+chatSearchButton.addEventListener('click', () => {
+    closeChatMenu();
+    openChatSearch();
+});
+
+chatMenu.append(mediaUploadButton, chatSearchButton);
+messageInput.parentElement.insertBefore(chatMenuButton, messageInput);
+messageInput.parentElement.appendChild(chatMenu);
+
+document.addEventListener('click', (event) => {
+    if (!chatMenu.hidden && !chatMenu.contains(event.target) && !chatMenuButton.contains(event.target)) {
+        closeChatMenu();
+    }
+});
 
 sendbtn.innerHTML = `
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
