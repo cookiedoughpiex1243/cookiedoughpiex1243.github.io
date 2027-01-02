@@ -503,6 +503,7 @@ async function sendMessage() {
 const msg = `Hello :D, here's some information:\n
 /logout to logout (or just redirect to login page)\n
 /img to upload an image or video\n
+/search or ctl+F to search for messages\n
 /help for this message :D`
             sendSystemMessage(msg);
             stopTyping();
