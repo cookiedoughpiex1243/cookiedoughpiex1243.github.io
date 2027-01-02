@@ -129,6 +129,10 @@ socket.on('receive_message', (msg) => {
         pendingLiveMsgCount++;
         updateNewMsgBadge();
     }
+    if (searchOverlay) {
+        if (!isExcludedSearchMessage(msg)) searchMessagesByID.set(String(msg.id), msg);
+        renderSearchResults();
+    }
     if(!hasFocus) {
         if (notificationsEnabled) {
             notif.currentTime = 0;
@@ -158,6 +162,9 @@ socket.on("message_deleted", (id) => {
 });
 
 socket.on('chat_cleared', () => {
+    historyGeneration++;
+    searchMessagesByID.clear();
+    searchFullyLoaded = false;
     wrapper.innerHTML = '<div class="messageBox" style="border:2px solid red"><h4 style="color:red">System</h4>Messages Deleted<h6>Recently</h6></div>';
 });
 
@@ -199,9 +206,247 @@ socket.on("hide_typing", () => {
     typeIndicator.style.display = "none";   
 });
 
+let searchOverlay = null;
+let searchInput = null;
+let searchResults = null;
+let searchStatus = null;
+let searchMessagesByID = new Map();
+let searchFullyLoaded = false;
+let searchLoading = false;
+let searchRequestID = 0;
+
+function closeChatSearch() {
+    searchRequestID++;
+    searchLoading = false;
+    if (searchOverlay) searchOverlay.remove();
+    searchOverlay = null;
+    searchInput = null;
+    searchResults = null;
+    searchStatus = null;
+}
+
+// Raw media uploads clutter results; keep them out of search entirely.
+// Covers both `data:image/png;base64;` and `data:image/png;base64,`.
+const EXCLUDED_SEARCH_PREFIXES = [
+    'https://ik.imagekit.io/cookiedoughpiex1243/echat_media/',
+    'data:image/png;base64'
+];
+
+function isExcludedSearchMessage(msg) {
+    const text = typeof msg?.text === 'string' ? msg.text : String(msg?.text || '');
+    return EXCLUDED_SEARCH_PREFIXES.some(prefix => text.startsWith(prefix));
+}
+
+function messageSearchText(msg) {
+    return `${msg.sender || 'anonymous'} ${msg.text || ''} ${msg.timestamp || ''}`;
+}
+
+let historyGeneration = 0;
+
+let jumpLoadingIndicator = null;
+
+function showJumpLoadingIndicator() {
+    if (!jumpLoadingIndicator) {
+        jumpLoadingIndicator = document.createElement('div');
+        jumpLoadingIndicator.id = 'jump-loading-indicator';
+        jumpLoadingIndicator.setAttribute('role', 'status');
+        jumpLoadingIndicator.innerHTML = '<span class="jump-loading-spinner" aria-hidden="true"></span>Loading message…';
+        document.body.appendChild(jumpLoadingIndicator);
+    }
+    jumpLoadingIndicator.style.display = 'flex';
+}
+
+function hideJumpLoadingIndicator() {
+    if (jumpLoadingIndicator) jumpLoadingIndicator.style.display = 'none';
+}
+
+// Make already-rendered messages searchable immediately, before the
+// full-history fetch below has finished.
+function seedSearchFromDOM() {
+    wrapper.querySelectorAll('.messageBox[msg-id]').forEach(box => {
+        const id = box.getAttribute('msg-id');
+        if (!id || searchMessagesByID.has(id)) return;
+        const textEl = box.querySelector('.messageText');
+        const text = textEl ? (textEl.getAttribute('src') || textEl.textContent.trim()) : '';
+        if (isExcludedSearchMessage({ text })) return;
+        searchMessagesByID.set(id, {
+            id: Number(id),
+            sender: box.getAttribute('data-sender') || '',
+            text,
+            timestamp: box.querySelector('.timestamp')?.textContent.trim() || ''
+        });
+    });
+}
+
+// Fetch the entire history in large pages (the endpoints accept any
+// `limit`), merging each batch as it arrives so results update live
+// instead of staying empty until every page has loaded.
+async function loadAllSearchMessages(requestID, onProgress) {
+    const PAGE_SIZE = 500;
+    const endpoint = chatType === 'private' ? 'loadechat' : 'loadcdata1';
+    let before = null;
+    while (true) {
+        if (requestID !== searchRequestID) return false;
+        const url = before
+            ? `${CLOUD_URL}/${endpoint}?before=${before}&limit=${PAGE_SIZE}`
+            : `${CLOUD_URL}/${endpoint}?limit=${PAGE_SIZE}`;
+        const res = await fetch(url, { credentials: 'include', headers: authHeaders() });
+        if (!res.ok) throw new Error(`Search history request failed (${res.status})`);
+        const batch = await res.json();
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        let added = 0;
+        batch.forEach(msg => {
+            if (isExcludedSearchMessage(msg)) return;
+            const key = String(msg.id);
+            if (!searchMessagesByID.has(key)) { searchMessagesByID.set(key, msg); added++; }
+        });
+        if (onProgress) onProgress();
+        if (batch.length < PAGE_SIZE || added === 0) break;
+        const nextBefore = batch[0]?.id;
+        if (nextBefore == null || String(nextBefore) === String(before)) break;
+        before = nextBefore;
+    }
+    return requestID === searchRequestID;
+}
+
+function messageDateLabel(msg) {
+    const date = new Date(Number(msg?.id));
+    return Number.isNaN(date.getTime()) ? '' : date.toString().split(' ').slice(0, 4).join(' ');
+}
+
+function renderSearchResults() {
+    if (!searchResults) return;
+    const needle = (searchInput ? searchInput.value : '').trim().toLowerCase();
+    const matches = needle
+        ? [...searchMessagesByID.values()]
+            .filter(msg => !isExcludedSearchMessage(msg) && messageSearchText(msg).toLowerCase().includes(needle))
+            .sort((a, b) => Number(b.id) - Number(a.id))
+        : [];
+    const resultCount = needle ? `${matches.length} ${matches.length === 1 ? 'result' : 'results'} found` : '';
+    if (searchStatus) {
+        const base = searchLoading
+            ? `Searching full history… ${searchMessagesByID.size} messages loaded`
+            : searchFullyLoaded
+                ? `${searchMessagesByID.size} messages searched`
+                : `${searchMessagesByID.size} messages loaded — full history unavailable`;
+        searchStatus.textContent = resultCount ? `${base} · ${resultCount}` : base;
+    }
+    searchResults.innerHTML = '';
+    if (!needle) {
+        searchResults.innerHTML = '<p class="chat-search-empty">Type a word or phrase to search all messages.</p>';
+        return;
+    }
+    if (!matches.length) {
+        searchResults.innerHTML = `<p class="chat-search-empty">${searchLoading ? 'Searching message history…' : 'No messages found.'}</p>`;
+        return;
+    }
+    matches.slice(0, 100).forEach(msg => {
+        const result = document.createElement('button');
+        result.type = 'button';
+        result.className = 'chat-search-result';
+        const sender = msg.sender || 'anonymous';
+        const text = msg.text || 'Media message';
+        const dateLabel = messageDateLabel(msg);
+        const timeLabel = msg.timestamp || '';
+        result.innerHTML = `<strong></strong><span></span><small></small>`;
+        result.querySelector('strong').textContent = sender;
+        result.querySelector('span').textContent = text;
+        result.querySelector('small').textContent = [dateLabel, timeLabel].filter(Boolean).join(' · ');
+        result.addEventListener('click', async () => {
+            closeChatSearch();
+            showJumpLoadingIndicator();
+            try {
+                await jumpToSearchMessage(String(msg.id));
+                // Keep it up briefly while the scroll to the message settles
+                await new Promise(resolve => setTimeout(resolve, 150));
+            } finally {
+                hideJumpLoadingIndicator();
+            }
+        });
+        searchResults.appendChild(result);
+    });
+    if (matches.length > 100) {
+        const more = document.createElement('p');
+        more.className = 'chat-search-empty';
+        more.textContent = `Showing 100 of ${matches.length} matches.`;
+        searchResults.appendChild(more);
+    }
+}
+
+async function openChatSearch(initialQuery = '') {
+    if (searchOverlay) {
+        if (initialQuery) searchInput.value = initialQuery;
+        renderSearchResults();
+        searchInput.focus();
+        return;
+    }
+    seedSearchFromDOM();
+    searchOverlay = document.createElement('div');
+    searchOverlay.className = 'chat-search-overlay';
+    searchOverlay.innerHTML = `
+        <section class="chat-search" role="dialog" aria-modal="true" aria-label="Search messages">
+            <div class="chat-search-header"><strong>Search messages</strong><button type="button" class="chat-search-close" aria-label="Close search">×</button></div>
+            <input class="chat-search-input" type="search" placeholder="Search messages…" autocomplete="off">
+            <div class="chat-search-status">Loading message history…</div>
+            <div class="chat-search-results"></div>
+        </section>`;
+    document.body.appendChild(searchOverlay);
+    searchInput = searchOverlay.querySelector('.chat-search-input');
+    searchResults = searchOverlay.querySelector('.chat-search-results');
+    searchStatus = searchOverlay.querySelector('.chat-search-status');
+    searchOverlay.querySelector('.chat-search-close').addEventListener('click', closeChatSearch);
+    searchOverlay.addEventListener('click', event => {
+        if (event.target === searchOverlay) closeChatSearch();
+    });
+    searchInput.addEventListener('input', renderSearchResults);
+    searchInput.addEventListener('keydown', event => {
+        if (event.key === 'Escape') closeChatSearch();
+    });
+    if (initialQuery) searchInput.value = initialQuery;
+    searchInput.focus();
+
+    if (searchFullyLoaded) {
+        renderSearchResults();
+        return;
+    }
+
+    const requestID = ++searchRequestID;
+    searchLoading = true;
+    renderSearchResults();
+    try {
+        const completed = await loadAllSearchMessages(requestID, () => {
+            if (requestID === searchRequestID) renderSearchResults();
+        });
+        if (requestID !== searchRequestID) return;
+        searchFullyLoaded = completed;
+    } catch (error) {
+        console.error('Search history error:', error);
+    } finally {
+        if (requestID === searchRequestID) {
+            searchLoading = false;
+            renderSearchResults();
+        }
+    }
+}
+
+document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        openChatSearch();
+    } else if (event.key === 'Escape' && searchOverlay) {
+        closeChatSearch();
+    }
+});
+
 async function sendMessage() {
     hideReturnButton();
     const message = messageInput.value.trim();
+    if (message === '/search' || message.startsWith('/search ')) {
+        stopTyping();
+        messageInput.value = '';
+        openChatSearch(message.slice('/search'.length).trim());
+        return;
+    }
     if (message === '') {
 		cancelReply();
         replyIndicator.style.display = "none";
@@ -530,11 +775,13 @@ function renderMessage(msg) {
 async function fetchMoreMessages() {
     if (!oldestMessageID || !hasMoreMessages || isFetchingMore) return;
     isFetchingMore = true;
+    const gen = historyGeneration;
     
     const endpoint = chatType === "private" ? "loadechat" : "loadcdata1";
     try {
         const res = await fetch(`${CLOUD_URL}/${endpoint}?before=${oldestMessageID}&limit=${LOAD_LIMIT}`, { credentials: 'include', headers: authHeaders() });
         const messages = await res.json();
+        if (gen !== historyGeneration) return;
         
         if (messages.length === 0) {
             hasMoreMessages = false;
@@ -583,17 +830,38 @@ async function fetchMoreMessages() {
 async function loadNewerMessages() {
     if (!hasNewerMessages || isFetchingMore || !newestLoadedID) return;
     isFetchingMore = true;
+    const gen = historyGeneration;
     const endpoint = chatType === "private" ? "loadechat" : "loadcdata1";
     try {
         const res = await fetch(`${CLOUD_URL}/${endpoint}?after=${newestLoadedID}&limit=${LOAD_LIMIT}`, { credentials: 'include', headers: authHeaders() });
         const messages = await res.json();
+        if (gen !== historyGeneration) return;
         
         // Remove bottom sentinel before appending
         if (bottomSentinel?.parentNode) bottomSentinel.parentNode.removeChild(bottomSentinel);
         
-        // Skip any already-rendered messages (safety dedupe)
+        // Skip any already-rendered messages (safety dedupe). Append as a
+        // fragment without renderMessage's live autoscroll so the reader's
+        // position stays put and they can scroll down through the new chunk.
         const newMessages = messages.filter(m => !wrapper.querySelector(`[msg-id="${m.id}"]`));
-        newMessages.forEach(renderMessage);
+        const fragment = document.createDocumentFragment();
+        let localLastDate = lastSentDate;
+        let localLastHour = lastSentHour;
+        let localLastMinute = lastSentMinute;
+        newMessages.forEach(msg => {
+            const elData = buildMessageDOM(msg, localLastDate, localLastHour, localLastMinute);
+            if (elData.dIndicator) fragment.appendChild(elData.dIndicator);
+            fragment.appendChild(elData.messageElement);
+            localLastDate = elData.sentDate;
+            localLastHour = elData.sentHour;
+            localLastMinute = elData.sentMinute;
+        });
+        wrapper.appendChild(fragment);
+        if (newMessages.length > 0) {
+            lastSentDate = localLastDate;
+            lastSentHour = localLastHour;
+            lastSentMinute = localLastMinute;
+        }
         
         if (messages.length > 0) newestLoadedID = messages[messages.length - 1].id;
         
@@ -641,7 +909,7 @@ function initBottomSentinel() {
         if (entries[0].isIntersecting && !isHistoryLoading) {
             loadNewerMessages();
         }
-    }, { root: wrapper, rootMargin: "200px" });
+    }, { root: wrapper, rootMargin: "600px" });
     
     observer.observe(bottomSentinel);
 }
@@ -660,6 +928,7 @@ function cleanupDateMarkers() {
 }
 
 async function loadHistory() {
+    historyGeneration++;
     const LOAD_LIMIT = 100; // must match server default
     const endpoint = chatType === "private" ? "loadechat" : "loadcdata1";
     isHistoryLoading = true;
@@ -827,7 +1096,7 @@ document.addEventListener('visibilitychange', () => {
 // Update the server's last-read cursor to the newest rendered message.
 // Only does anything for private chat.
 function updateLastRead() {
-    if (chatType !== 'private') return;
+    if (chatType !== 'private' || hasNewerMessages) return;
     const allBoxes = wrapper.querySelectorAll('.messageBox');
     const lastBox = allBoxes[allBoxes.length - 1];
     const lastID = lastBox ? Number(lastBox.getAttribute('msg-id')) : null;
@@ -867,7 +1136,8 @@ function showReturnButton(scrollPos) {
         returnBtn.id = 'return-btn';
         returnBtn.textContent = '↩ Return';
         returnBtn.addEventListener('click', () => {
-            wrapper.scrollTop = returnScrollPos;
+            if (typeof returnScrollPos === 'function') returnScrollPos();
+            else wrapper.scrollTop = returnScrollPos;
             hideReturnButton();
         });
         document.body.appendChild(returnBtn);
@@ -879,12 +1149,127 @@ function hideReturnButton() {
     if (returnBtn) returnBtn.style.display = 'none';
 }
 
+// Jump straight to a small window around a searched message instead of
+// loading every message between the current view and the target.
+const SEARCH_WINDOW_SIZE = 25;
+
+async function jumpToSearchMessage(rid) {
+    if (!rid) return;
+    let target = wrapper.querySelector(`.messageBox[msg-id="${rid}"]`);
+    if (target) {
+        focusJumpedMessage(target, () => loadHistory());
+        return;
+    }
+
+    const targetMsg = searchMessagesByID.get(String(rid));
+    if (!targetMsg) return;
+
+    const endpoint = chatType === 'private' ? 'loadechat' : 'loadcdata1';
+    const options = { credentials: 'include', headers: authHeaders() };
+    const [olderRes, newerRes] = await Promise.all([
+        fetch(`${CLOUD_URL}/${endpoint}?before=${rid}&limit=${SEARCH_WINDOW_SIZE}`, options),
+        fetch(`${CLOUD_URL}/${endpoint}?after=${rid}&limit=${SEARCH_WINDOW_SIZE}`, options),
+    ]);
+    if (!olderRes.ok || !newerRes.ok) {
+        throw new Error(`Search jump request failed (${olderRes.status}/${newerRes.status})`);
+    }
+    const [older, newer] = await Promise.all([olderRes.json(), newerRes.json()]);
+
+    const byID = new Map();
+    [...older, targetMsg, ...newer].forEach(msg => byID.set(String(msg.id), msg));
+    const windowMessages = [...byID.values()].sort((a, b) => Number(a.id) - Number(b.id));
+
+    // Replace the rendered slice with this contiguous window; a history
+    // generation bump prevents any in-flight pagination from prepending to it.
+    historyGeneration++;
+    wrapper.innerHTML = '';
+    if (scrollSentinel?.parentNode) scrollSentinel.parentNode.removeChild(scrollSentinel);
+    if (bottomSentinel?.parentNode) bottomSentinel.parentNode.removeChild(bottomSentinel);
+
+    const fragment = document.createDocumentFragment();
+    let localLastDate = null;
+    let localLastHour = null;
+    let localLastMinute = null;
+    windowMessages.forEach(msg => {
+        const elData = buildMessageDOM(msg, localLastDate, localLastHour, localLastMinute);
+        if (elData.dIndicator) fragment.appendChild(elData.dIndicator);
+        fragment.appendChild(elData.messageElement);
+        localLastDate = elData.sentDate;
+        localLastHour = elData.sentHour;
+        localLastMinute = elData.sentMinute;
+    });
+    wrapper.appendChild(fragment);
+    fixupReplies();
+    cleanupDateMarkers();
+
+    oldestMessageID = windowMessages[0]?.id ?? null;
+    newestLoadedID = windowMessages[windowMessages.length - 1]?.id ?? null;
+    hasMoreMessages = older.length === SEARCH_WINDOW_SIZE;
+    hasNewerMessages = newer.length === SEARCH_WINDOW_SIZE;
+    pendingLiveMsgCount = 0;
+    updateNewMsgBadge();
+
+    if (hasMoreMessages) {
+        initIntersectionObserver();
+        wrapper.prepend(scrollSentinel);
+    }
+    if (hasNewerMessages) {
+        initBottomSentinel();
+        wrapper.appendChild(bottomSentinel);
+    }
+    if (windowMessages.length > 0) {
+        lastSentDate = localLastDate;
+        lastSentHour = localLastHour;
+        lastSentMinute = localLastMinute;
+    }
+
+    target = wrapper.querySelector(`.messageBox[msg-id="${rid}"]`);
+    if (target) focusJumpedMessage(target, () => loadHistory());
+}
+
+function focusJumpedMessage(target, returnAction) {
+    showReturnButton(returnAction);
+    target.style.transition = 'scale 0.3s ease, box-shadow 0.3s ease';
+    target.style.scale = '1.05';
+    target.style.boxShadow = '0 0 15px #00ffff';
+    setTimeout(() => {
+        target.style.scale = '';
+        target.style.boxShadow = '';
+        target.style.transition = '';
+    }, 1000);
+
+    // Hold the target centered while any sentinel-triggered loads or images
+    // settle, so the scroll isn't lost; stop as soon as the user scrolls.
+    let cancelled = false;
+    const cancel = () => { cancelled = true; };
+    wrapper.addEventListener('wheel', cancel, { passive: true });
+    wrapper.addEventListener('touchstart', cancel, { passive: true });
+    const scrollToTarget = () => {
+        if (!cancelled && target.isConnected) {
+            target.scrollIntoView({ behavior: 'instant', block: 'center' });
+        }
+    };
+    scrollToTarget();
+    requestAnimationFrame(scrollToTarget);
+    const until = Date.now() + 400;
+    const tick = () => {
+        if (cancelled || Date.now() > until) {
+            wrapper.removeEventListener('wheel', cancel);
+            wrapper.removeEventListener('touchstart', cancel);
+            return;
+        }
+        scrollToTarget();
+        setTimeout(tick, 100);
+    };
+    setTimeout(tick, 100);
+}
+
 async function scrollToRepliedMessage(rid) {
     if (!rid) return;
     const scrollBefore = wrapper.scrollTop;
     let target = wrapper.querySelector(`.messageBox[msg-id="${rid}"]`);
     let attempts = 0;
-    while (!target && hasMoreMessages && attempts < 5) {
+    while (!target && hasMoreMessages && attempts < 1000) {
         if (oldestMessageID && Number(rid) >= Number(oldestMessageID)) {
             break;
         }
@@ -893,6 +1278,18 @@ async function scrollToRepliedMessage(rid) {
             await new Promise(r => setTimeout(r, 200));
         } else {
             await fetchMoreMessages();
+        }
+        target = wrapper.querySelector(`.messageBox[msg-id="${rid}"]`);
+    }
+
+    // Target may instead be newer than the rendered range (user scrolled up mid-history)
+    let newerAttempts = 0;
+    while (!target && hasNewerMessages && newerAttempts < 1000) {
+        newerAttempts++;
+        if (isFetchingMore) {
+            await new Promise(r => setTimeout(r, 200));
+        } else {
+            await loadNewerMessages();
         }
         target = wrapper.querySelector(`.messageBox[msg-id="${rid}"]`);
     }
