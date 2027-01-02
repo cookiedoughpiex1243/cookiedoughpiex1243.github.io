@@ -12,9 +12,8 @@
 
 
 # To-Do
-- /img on phones also SHOWS videos as an option to send, not just images.
+- Mobile: Image uploads should also give the option to take a photo and send it
 - Make an actual about page.
-- Tighter security
 - Shift timestamps to server-side
 
 Better UI :/
